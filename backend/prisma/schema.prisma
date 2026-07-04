@@ -1,0 +1,216 @@
+// Prisma Schema — Sistema de Control de Inventario
+// Mapeado 1:1 desde tablas.sql
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// 1. USERS — Usuarios del sistema con roles y estado
+// ============================================================
+model User {
+  id           Int      @id @default(autoincrement())
+  username     String   @unique @db.VarChar(50)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  email        String?  @unique @db.VarChar(255)
+  name         String?  @db.VarChar(100)
+  role         String   @default("USER") @db.VarChar(50) // 'ADMIN' | 'USER'
+  status       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  // Relations
+  orders     Order[]
+  movements  InventoryMovement[]
+  auditLogs  AuditLog[]
+
+  @@map("users")
+}
+
+// ============================================================
+// 2. CATEGORIES — Agrupación de productos
+// ============================================================
+model Category {
+  id          Int     @id @default(autoincrement())
+  name        String  @db.VarChar(250)
+  description String? @db.Text
+
+  // Relations
+  products Product[]
+
+  @@map("categories")
+}
+
+// ============================================================
+// 3. SUPPLIERS — Proveedores de productos
+// ============================================================
+model Supplier {
+  id          Int     @id @default(autoincrement())
+  name        String  @db.VarChar(250)
+  description String? @db.Text
+
+  // Relations
+  products Product[]
+  orders   Order[]
+
+  @@map("suppliers")
+}
+
+// ============================================================
+// 4. DEPARTMENTS — Sedes o áreas de la organización
+// ============================================================
+model Department {
+  id          Int     @id @default(autoincrement())
+  name        String  @db.VarChar(250)
+  description String? @db.Text
+
+  // Relations
+  orders    Order[]
+  movements InventoryMovement[]
+
+  @@map("departments")
+}
+
+// ============================================================
+// 5. PRODUCTS — Catálogo de productos con stock
+// ============================================================
+model Product {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique @db.VarChar(250)
+  name        String   @db.VarChar(250)
+  description String?  @db.Text
+  price       Decimal? @db.Decimal(14, 4)
+  cost        Decimal? @db.Decimal(14, 4)
+  offerPrice  Decimal? @map("offer_price") @db.Decimal(14, 4)
+  stock       Int      @default(0)
+  minStock    Int      @default(0) @map("min_stock")
+  categoryId  Int?     @map("category_id")
+  supplierId  Int?     @map("supplier_id")
+  webView     Boolean  @default(true) @map("web_view")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  // Relations
+  category   Category?           @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  supplier   Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  images     ProductImage[]
+  orderItems OrderItem[]
+  movements  InventoryMovement[]
+
+  @@index([categoryId], name: "idx_products_category")
+  @@index([supplierId], name: "idx_products_supplier")
+  @@map("products")
+}
+
+// ============================================================
+// 6. PRODUCT_IMAGES — Galería de imágenes por producto
+// ============================================================
+model ProductImage {
+  id        Int      @id @default(autoincrement())
+  productId Int      @map("product_id")
+  imageUrl  String   @map("image_url") @db.Text
+  isPrimary Boolean  @default(false) @map("is_primary")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  // Relations
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId], name: "idx_product_images_product")
+  @@map("product_images")
+}
+
+// ============================================================
+// 7. ORDERS — Órdenes de entrada/salida
+// ============================================================
+model Order {
+  id           Int      @id @default(autoincrement())
+  orderNumber  String   @unique @map("order_number") @db.VarChar(50)
+  type         String   @db.VarChar(20) // 'ENTRADA' | 'SALIDA'
+  status       String   @default("PENDIENTE") @db.VarChar(20) // 'PENDIENTE' | 'COMPLETADO' | 'CANCELADO'
+  departmentId Int?     @map("department_id")
+  supplierId   Int?     @map("supplier_id")
+  userId       Int      @map("user_id")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  // Relations
+  department Department?         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  supplier   Supplier?           @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  items      OrderItem[]
+  movements  InventoryMovement[]
+
+  @@index([departmentId, status], name: "idx_orders_department_status")
+  @@map("orders")
+}
+
+// ============================================================
+// 8. ORDER_ITEMS — Detalle de artículos por orden
+// ============================================================
+model OrderItem {
+  id        Int      @id @default(autoincrement())
+  orderId   Int      @map("order_id")
+  productId Int      @map("product_id")
+  quantity  Int
+  price     Decimal? @db.Decimal(14, 4)
+
+  // Relations
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@map("order_items")
+}
+
+// ============================================================
+// 9. INVENTORY_MOVEMENTS — Kardex histórico de stock
+// ============================================================
+model InventoryMovement {
+  id           Int      @id @default(autoincrement())
+  productId    Int      @map("product_id")
+  userId       Int      @map("user_id")
+  departmentId Int?     @map("department_id")
+  orderId      Int?     @map("order_id")
+  type         String   @db.VarChar(10) // 'ENTRADA' | 'SALIDA' | 'AJUSTE'
+  quantity     Int
+  prevStock    Int      @map("prev_stock")
+  newStock     Int      @map("new_stock")
+  price        Decimal? @db.Decimal(14, 4)
+  concept      String   @db.VarChar(100)
+  reference    String?  @db.VarChar(50)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  // Relations
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  order      Order?      @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt(sort: Desc)], name: "idx_movements_product_date")
+  @@index([departmentId], name: "idx_movements_department")
+  @@map("inventory_movements")
+}
+
+// ============================================================
+// 10. AUDIT_LOGS — Bitácora de seguridad y eventos críticos
+// ============================================================
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  userId      Int?     @map("user_id")
+  action      String   @db.VarChar(50) // 'LOGIN', 'LOGOUT', 'CREATE_PRODUCT', etc.
+  tableName   String?  @map("table_name") @db.VarChar(50)
+  recordId    String?  @map("record_id") @db.VarChar(50)
+  description String   @db.Text
+  ipAddress   String?  @map("ip_address") @db.VarChar(45)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  // Relations
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)], name: "idx_audit_logs_date")
+  @@map("audit_logs")
+}
